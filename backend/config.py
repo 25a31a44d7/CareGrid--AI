@@ -10,10 +10,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 DEFAULT_CORS_ORIGINS = [
-    "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:8000",
     "http://127.0.0.1:8000",
+    "https://care-grid-ai.vercel.app",
+    "https://care-grid-ai-git-main-vision-x-3567.vercel.app",
 ]
 
 
