@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: caregrid-backend
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/health
+    disk:
+      name: caregrid-sqlite-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.10"
+      - key: CAREGRID_DB_PATH
+        value: /var/data/caregrid.db
+      - key: CAREGRID_CORS_ORIGINS
+        sync: false
+      - key: CAREGRID_CORS_ORIGIN_REGEX
+        sync: false
+      - key: CAREGRID_FORCE_FALLBACK
+        value: "0"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
