@@ -4,39 +4,61 @@ import {
   Activity,
   BedDouble,
   Bot,
+  Building2,
   ClipboardCheck,
   Clock,
   FileClock,
+  FileText,
   Flame,
   LayoutDashboard,
+  LogIn,
+  LogOut,
   Menu,
   RefreshCw,
-  UserCheck,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  UserCog,
   Users,
   X,
 } from "lucide-react";
 import { useCareGrid } from "../context/CareGridContext";
+import { GlobalQuickSearch } from "./GlobalQuickSearch";
+import { StateNotice } from "./ui";
+import { deriveOperationalAlerts } from "../utils/operationalAlerts";
 
 interface CommandLayoutProps {
   title: string;
   children: ReactNode;
 }
 
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  count?: number;
+  end?: boolean;
+}
+
 export function CommandLayout({ title, children }: CommandLayoutProps) {
   const {
     data,
+    currentUser,
+    isAuthenticated,
+    isPublicDemo,
     loading,
     refreshing,
     busy,
     errorMsg,
     infoMsg,
-    operatorName,
     setOperatorModalOpen,
+    logout,
     clearError,
     clearInfo,
     refresh,
   } = useCareGrid();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [nowText, setNowText] = useState(() =>
     new Date().toLocaleString(undefined, {
       month: "short",
@@ -62,23 +84,79 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setQuickSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, []);
+
   const summary = data?.summary;
   const runtime = data?.runtime_modes;
+  const hospitalLabel = data?.hospital_id || currentUser?.hospital_id || "HOSP-DEMO-01";
+  const isAdmin = currentUser?.role === "ADMIN";
+  const derivedAlertCount = data ? deriveOperationalAlerts(data).length : undefined;
 
-  const navItems = [
-    { to: "/", label: "Command Center", icon: LayoutDashboard, count: summary?.pending_proposals, end: true },
-    { to: "/patient-flow", label: "Patient Flow", icon: Activity, count: summary?.waiting_patients },
-    { to: "/bed-management", label: "Bed Management", icon: BedDouble, count: summary?.available_beds },
-    { to: "/staff-management", label: "Staff Management", icon: Users },
-    { to: "/ai-agents", label: "AI Agents", icon: Bot },
+  const navGroups: { heading: string; items: NavItem[] }[] = [
     {
-      to: "/discharge-management",
-      label: "Discharge Management",
-      icon: ClipboardCheck,
-      count: summary?.ready_discharge_barriers,
+      heading: "Overview",
+      items: [
+        { to: "/", label: "Dashboard", icon: LayoutDashboard, count: summary?.pending_proposals, end: true },
+      ],
     },
-    { to: "/emergency-simulation", label: "Emergency Simulation", icon: Flame },
-    { to: "/audit-logs", label: "Activity Logs", icon: FileClock, count: data?.audit_logs.length },
+    {
+      heading: "Operations",
+      items: [
+        { to: "/patient-flow", label: "Patient Flow", icon: Activity, count: summary?.waiting_patients },
+        { to: "/bed-management", label: "Bed Management", icon: BedDouble, count: summary?.available_beds },
+        { to: "/staff-management", label: "Staff Management", icon: Users },
+        {
+          to: "/discharge-management",
+          label: "Discharge Management",
+          icon: ClipboardCheck,
+          count: summary?.ready_discharge_barriers,
+        },
+      ],
+    },
+    {
+      heading: "Intelligence",
+      items: [
+        { to: "/ai-agents", label: "AI Agents", icon: Bot },
+        { to: "/emergency-simulation", label: "Emergency Simulation", icon: Flame },
+      ],
+    },
+    {
+      heading: "Coordination",
+      items: [
+        {
+          to: "/operational-alerts",
+          label: "Operational Alerts",
+          icon: ShieldAlert,
+          count: derivedAlertCount,
+        },
+        {
+          to: "/shift-handover",
+          label: "Shift Handover",
+          icon: FileText,
+        },
+      ],
+    },
+    {
+      heading: "Governance",
+      items: [
+        {
+          to: "/audit-logs",
+          label: "Activity Logs",
+          icon: FileClock,
+          count: !data?.audit_logs_restricted ? data?.audit_logs.length : undefined,
+        },
+        ...(isAdmin ? [{ to: "/administration", label: "Administration", icon: UserCog }] : []),
+      ],
+    },
   ];
 
   return (
@@ -93,7 +171,7 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
         <div className="sidebar-brand">
           <NavLink to="/" className="brand-mark" onClick={() => setSidebarOpen(false)}>
             <span className="brand-icon">
-              <Activity size={18} strokeWidth={2.5} />
+              <Activity size={17} strokeWidth={2.5} />
             </span>
             <span>CareGrid</span>
           </NavLink>
@@ -109,42 +187,53 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
         </div>
 
         <nav className="sidebar-nav">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onClick={() => setSidebarOpen(false)}
-                className={({ isActive }) => `sidebar-link ${isActive ? "active" : ""}`}
-              >
-                <span className="sidebar-link-main">
-                  <Icon size={17} />
-                  <span>{item.label}</span>
-                </span>
-                {typeof item.count === "number" && (
-                  <span
-                    className={`sidebar-count ${
-                      item.to === "/" && item.count > 0 ? "sidebar-count-warn" : ""
-                    }`}
+          {navGroups.map((group) => (
+            <div key={group.heading} className="sidebar-group">
+              <div className="sidebar-group-label">{group.heading}</div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    onClick={() => setSidebarOpen(false)}
+                    className={({ isActive }) => `sidebar-link ${isActive ? "active" : ""}`}
                   >
-                    {item.count}
-                  </span>
-                )}
-              </NavLink>
-            );
-          })}
+                    <span className="sidebar-link-main">
+                      <Icon size={15} className="sidebar-link-icon" aria-hidden="true" />
+                      <span className="sidebar-link-text">{item.label}</span>
+                    </span>
+                    {typeof item.count === "number" && item.count > 0 && (
+                      <span
+                        className={`sidebar-count ${
+                          item.to === "/" || item.to === "/discharge-management" ? "sidebar-count-warn" : ""
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    )}
+                  </NavLink>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div className="sidebar-footer">
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <span>Orchestration</span>
-            <strong style={{ color: "#ffffff" }}>{runtime?.orchestration || "..."}</strong>
+        <div className="sidebar-footer" aria-label="Environment and solver runtime">
+          <div className="sidebar-meta-env">
+            <span>Environment</span>
+            <strong>{hospitalLabel}</strong>
           </div>
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
-            <span>Optimization</span>
-            <strong style={{ color: "#ffffff" }}>{runtime?.optimizer || "..."}</strong>
+          <div className="sidebar-meta-grid">
+            <div className="sidebar-meta-cell" title={`Orchestration: ${runtime?.orchestration || "..."}`}>
+              <span>Orchestration</span>
+              <strong>{runtime?.orchestration || "..."}</strong>
+            </div>
+            <div className="sidebar-meta-cell" title={`Optimization: ${runtime?.optimizer || "..."}`}>
+              <span>Optimization</span>
+              <strong>{runtime?.optimizer || "..."}</strong>
+            </div>
           </div>
         </div>
       </aside>
@@ -166,27 +255,65 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
               </span>
             </NavLink>
             <h1 className="topbar-page-title">{title}</h1>
+            <div className="topbar-status-group" aria-label="System and operator status">
+              <span className="badge badge-navy" title="Active demonstration hospital environment">
+                <Building2 size={12} /> {hospitalLabel}
+              </span>
+              <span className="status-indicator" title="Backend & solver status">
+                <span className="status-dot" style={{ background: data ? "var(--success)" : "var(--warning)" }} />
+                <span>{data ? "System Online" : "Connecting"}</span>
+              </span>
+              <span className="topbar-clock" title="Local date and time">
+                <Clock size={14} /> {nowText}
+              </span>
+              {isAuthenticated && currentUser && (
+                <span
+                  className="status-indicator"
+                  title={`Authenticated as ${currentUser.username} (${currentUser.role}) on ${currentUser.hospital_id}`}
+                >
+                  <ShieldCheck size={14} color="var(--teal)" />
+                  <span>
+                    {currentUser.display_name} ({currentUser.role})
+                  </span>
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="topbar-right">
-            <span className="status-indicator" title="Backend & solver status">
-              <span className="status-dot" style={{ background: data ? "var(--success)" : "var(--warning)" }} />
-              <span>{data ? "System Online" : "Connecting"}</span>
-            </span>
-
-            <span className="topbar-clock" title="Local date and time">
-              <Clock size={14} /> {nowText}
-            </span>
-
             <button
               type="button"
-              className="operator-btn"
-              onClick={() => setOperatorModalOpen(true)}
-              title="Change active operator identity"
+              className="btn btn-sm"
+              onClick={() => setQuickSearchOpen(true)}
+              title="Search patients, beds, and staff (Ctrl+K)"
             >
-              <UserCheck size={14} color="var(--teal)" />
-              <span>{operatorName}</span>
+              <Search size={14} />
+              <span>Quick Search</span>
+              <span className="kbd-hint">Ctrl+K</span>
             </button>
+
+            {isAuthenticated && currentUser ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy !== null}
+                onClick={() => void logout()}
+                title="End authenticated session and return to public read-only view"
+              >
+                <LogOut size={14} />
+                <span>Sign Out</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="operator-btn"
+                onClick={() => setOperatorModalOpen(true)}
+                title="Optional administrator or authorized staff sign-in"
+              >
+                <LogIn size={14} color="var(--teal)" />
+                <span>Admin / Staff Login</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -200,6 +327,17 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
             </button>
           </div>
         </header>
+
+        <div className="synthetic-notice-bar" role="note" aria-label="Synthetic data notice">
+          <span className="synthetic-notice-strong">
+            <ShieldAlert size={14} color="var(--teal)" />
+            SYNTHETIC DEMO DATA &mdash; NOT LIVE HOSPITAL DATA
+          </span>
+          <span style={{ color: "var(--text-muted)" }}>
+            {isPublicDemo ? "Public Read-Only View · " : ""}
+            Operational decision-support only &bull; Human approval required for all admissions, staffing, and discharges.
+          </span>
+        </div>
 
         <main className="page-body">
           {errorMsg && (
@@ -222,18 +360,24 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
 
           {loading && !data ? (
             <div className="card">
-              <p style={{ margin: 0, color: "var(--text-muted)" }}>Loading CareGrid telemetry...</p>
+              <StateNotice
+                kind="loading"
+                title="Connecting to CareGrid Operations API"
+                message="Loading synthetic hospital capacity, staffing, and coordination state..."
+              />
             </div>
           ) : (
             children
           )}
 
           <footer className="page-footer">
-            <span>Synthetic Demo Data Only &mdash; Operational decision-support tool (no clinical diagnosis or autonomous care).</span>
-            <span>All admissions, bed assignments, staffing, and discharges require explicit human approval.</span>
+            <span>CareGrid Hospital Operations Platform</span>
+            <span>Environment: {hospitalLabel}</span>
           </footer>
         </main>
       </div>
+
+      <GlobalQuickSearch open={quickSearchOpen} onClose={() => setQuickSearchOpen(false)} />
     </div>
   );
 }

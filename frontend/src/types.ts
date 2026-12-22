@@ -79,7 +79,10 @@ export interface Proposal {
   created_at: string;
   decided_at: string | null;
   decided_by: string | null;
+  reviewer_role?: string | null;
   decision_note: string | null;
+  audit_event_id?: number | null;
+  audit_summary?: string | null;
 }
 
 export interface AuditLog {
@@ -97,6 +100,7 @@ export interface AgentOutput {
   status: string;
   summary: string;
   highlights: string[];
+  error?: string | null;
 }
 
 export interface AlertItem {
@@ -109,6 +113,9 @@ export interface AlertItem {
 export interface AgentRun {
   run_id: string;
   timestamp: string;
+  status?: "completed" | "failed" | "partial";
+  failed_agent?: string | null;
+  failure_reason?: string | null;
   orchestration_mode: "langgraph" | "deterministic_fallback";
   optimizer_mode: "ortools" | "deterministic_fallback";
   llm_mode: "gemini" | "deterministic_local";
@@ -135,8 +142,45 @@ export interface SummaryStats {
   ready_discharge_barriers: number;
 }
 
+export interface UserInfo {
+  id: string;
+  username: string;
+  display_name: string;
+  role: "ADMIN" | "COORDINATOR" | "APPROVER" | "VIEWER";
+  hospital_id: string;
+}
+
+export interface CreateUserPayload {
+  username: string;
+  display_name: string;
+  role: "ADMIN" | "COORDINATOR" | "APPROVER" | "VIEWER";
+  password: string;
+  hospital_id: string;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  expires_at: string;
+  user: UserInfo;
+}
+
+export type DemoLoginRole = "ADMIN" | "APPROVER" | "COORDINATOR" | "VIEWER";
+
+export interface DemoLoginResponse {
+  token_type: "httponly_cookie";
+  expires_at: string;
+  user: UserInfo;
+}
+
 export interface DashboardData {
   disclaimer: string;
+  demo_mode?: boolean;
+  demo_login_enabled?: boolean;
+  access_mode?: "public_readonly_demo" | "authenticated";
+  audit_logs_restricted?: boolean;
+  hospital_id?: string;
+  data_sources_present?: string[];
   runtime_modes: Record<string, string>;
   summary: SummaryStats;
   units: Unit[];
@@ -185,6 +229,7 @@ export interface ProjectedUnitOutcome {
 
 export interface SurgeSimulationResult {
   dry_run: boolean;
+  stateless_public_preview?: boolean;
   disclaimer: string;
   optimizer_mode: "ortools" | "deterministic_fallback";
   additional_patients_requested: number;
@@ -197,4 +242,27 @@ export interface SurgeSimulationResult {
   placements: ProjectedPlacement[];
   alerts: AlertItem[];
   summary_text: string;
+}
+
+export interface DischargeQueueItem {
+  barrier_id: string;
+  bed_id: string;
+  unit_id: string;
+  patient_code: string;
+  barrier_type: string;
+  barrier_status: string;
+  outcome: "queued" | "skipped";
+  category: "queued" | "already_queued" | "unresolved_barrier" | "ineligible" | "failed";
+  reason: string;
+  proposal_id: string | null;
+}
+
+export interface QueueReadyDischargesResponse {
+  dashboard: DashboardData;
+  queued: DischargeQueueItem[];
+  skipped: DischargeQueueItem[];
+  already_queued: DischargeQueueItem[];
+  unresolved_barrier: DischargeQueueItem[];
+  ineligible: DischargeQueueItem[];
+  failed: DischargeQueueItem[];
 }

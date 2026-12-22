@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, FileClock, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, FileClock, Lock, Search, ShieldCheck, X } from "lucide-react";
 import { CommandLayout } from "../components/CommandLayout";
+import { SectionCard, StateNotice, StatusBadge } from "../components/ui";
 import { useCareGrid } from "../context/CareGridContext";
 import type { AuditLog } from "../types";
 
@@ -29,7 +30,7 @@ function outcomeBadgeFor(log: AuditLog): { label: string; cls: string } {
 }
 
 export function AuditLogsPage() {
-  const { data } = useCareGrid();
+  const { data, currentUser, isAuthenticated, setOperatorModalOpen } = useCareGrid();
   const [eventFilter, setEventFilter] = useState("ALL");
   const [searchTerm, setSearchTerm] = useState("");
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -58,7 +59,44 @@ export function AuditLogsPage() {
   if (!data) {
     return (
       <CommandLayout title="Activity Logs">
-        <div className="card">Loading audit logs...</div>
+        <div className="card">
+          <StateNotice kind="loading" message="Loading audit logs..." />
+        </div>
+      </CommandLayout>
+    );
+  }
+
+  if (data.audit_logs_restricted) {
+    return (
+      <CommandLayout title="Activity Logs">
+        <div className="page-subbar">
+          <p className="page-oneliner">
+            Append-only operational audit trail protected at the database level against updates and deletions.
+          </p>
+        </div>
+        <SectionCard
+          title="Audit History (Restricted)"
+          icon={<Lock size={16} color="var(--teal)" />}
+        >
+          <StateNotice
+            kind="empty"
+            title="Audit logs are available to Admin and Approver roles"
+            message={
+              isAuthenticated && currentUser
+                ? `Audit logs are available to Admin and Approver roles. Your current session (${currentUser.display_name}, role ${currentUser.role}) does not include governance audit log access.`
+                : "Audit logs are available to Admin and Approver roles. Public demo visitors, Viewers, and Coordinators cannot view operator audit history."
+            }
+            action={
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => setOperatorModalOpen(true)}
+              >
+                {isAuthenticated ? "Switch Account" : "Admin / Staff Login"}
+              </button>
+            }
+          />
+        </SectionCard>
       </CommandLayout>
     );
   }
@@ -69,16 +107,22 @@ export function AuditLogsPage() {
     <CommandLayout title="Activity Logs">
       <div className="page-subbar">
         <p className="page-oneliner">
-          Timestamped operational audit trail of proposals, approvals, rejections, simulations, and resets.
+          Append-only timestamped operational audit trail of proposals, approvals, rejections, simulations, and resets.
         </p>
       </div>
 
-      <section className="card">
-        <div className="card-header">
-          <h2 className="card-title">
-            <FileClock size={16} color="var(--teal)" /> Audit History ({filteredLogs.length})
-          </h2>
-        </div>
+      <div className="alert-row alert-info" style={{ marginBottom: 16, fontSize: "0.8rem" }}>
+        <ShieldCheck size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+        <span>
+          <strong>Append-Only Protection:</strong> Audit log entries cannot be edited or deleted after creation
+          (enforced by SQLite triggers) and are restricted to authenticated users.
+        </span>
+      </div>
+
+      <SectionCard
+        title={`Audit History (${filteredLogs.length})`}
+        icon={<FileClock size={16} color="var(--teal)" />}
+      >
 
         <div className="toolbar">
           <div style={{ position: "relative", flex: "1 1 220px", maxWidth: 300 }}>
@@ -87,6 +131,7 @@ export function AuditLogsPage() {
               className="input"
               style={{ width: "100%", paddingLeft: 30 }}
               placeholder="Search operator, record, or summary..."
+              aria-label="Search audit logs"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
@@ -114,7 +159,24 @@ export function AuditLogsPage() {
         </div>
 
         {filteredLogs.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--text-muted)" }}>No audit events match the active filters.</p>
+          <StateNotice
+            kind="empty"
+            message="No audit events match the active filters."
+            action={
+              hasFilters ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setEventFilter("ALL");
+                    setSearchTerm("");
+                  }}
+                >
+                  Clear Filters
+                </button>
+              ) : undefined
+            }
+          />
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -135,19 +197,21 @@ export function AuditLogsPage() {
                   return (
                     <Fragment key={log.id}>
                       <tr>
-                        <td style={{ whiteSpace: "nowrap", fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                        <td className="num" style={{ fontSize: "0.76rem", color: "var(--text-muted)", whiteSpace: "nowrap" }}>
                           {log.timestamp.replace("T", " ").replace("+00:00", "Z")}
                         </td>
-                        <td><span className="badge badge-navy">{log.event_type}</span></td>
-                        <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{log.actor}</td>
-                        <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem" }}>{extractRelatedRecord(log)}</td>
-                        <td>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <td><StatusBadge tone="navy">{log.event_type}</StatusBadge></td>
+                        <td style={{ fontWeight: 600 }}>{log.actor}</td>
+                        <td style={{ fontSize: "0.78rem", overflowWrap: "anywhere" }}>{extractRelatedRecord(log)}</td>
+                        <td style={{ minWidth: 220, whiteSpace: "normal" }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
                             <span className={`badge ${badge.cls}`}>{badge.label}</span>
-                            <span style={{ fontSize: "0.81rem", color: "var(--text-muted)" }}>{log.summary}</span>
+                            <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", lineHeight: 1.35 }}>
+                              {log.summary}
+                            </span>
                           </div>
                         </td>
-                        <td>
+                        <td style={{ whiteSpace: "nowrap" }}>
                           <button
                             type="button"
                             className="btn btn-sm"
@@ -184,7 +248,7 @@ export function AuditLogsPage() {
             </table>
           </div>
         )}
-      </section>
+      </SectionCard>
     </CommandLayout>
   );
 }

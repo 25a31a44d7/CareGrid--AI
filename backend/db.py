@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from backend.config import get_db_path
+from backend.migrations import DEFAULT_DEMO_HOSPITAL_ID, upgrade_phase_a
 
 
 def utc_now_iso() -> str:
@@ -135,6 +136,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    upgrade_phase_a(conn)
     conn.commit()
 
 
@@ -145,14 +147,45 @@ def append_audit_log(
     actor: str,
     summary: str,
     details: dict[str, Any] | None = None,
+    hospital_id: str = DEFAULT_DEMO_HOSPITAL_ID,
+    user_id: str | None = None,
+    action: str | None = None,
+    entity_type: str | None = None,
+    entity_id: str | None = None,
+    outcome: str = "SUCCESS",
     commit: bool = False,
 ) -> None:
-    conn.execute(
-        """
-        INSERT INTO audit_logs (timestamp, event_type, actor, summary, details_json)
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (utc_now_iso(), event_type, actor, summary, json.dumps(details or {})),
-    )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(audit_logs)").fetchall()}
+    if {"hospital_id", "user_id", "action", "entity_type", "entity_id", "outcome"}.issubset(cols):
+        conn.execute(
+            """
+            INSERT INTO audit_logs (
+                timestamp, event_type, actor, summary, details_json,
+                hospital_id, user_id, action, entity_type, entity_id, outcome
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                utc_now_iso(),
+                event_type,
+                actor,
+                summary,
+                json.dumps(details or {}),
+                hospital_id,
+                user_id,
+                action or event_type,
+                entity_type,
+                entity_id,
+                outcome,
+            ),
+        )
+    else:
+        conn.execute(
+            """
+            INSERT INTO audit_logs (timestamp, event_type, actor, summary, details_json)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (utc_now_iso(), event_type, actor, summary, json.dumps(details or {})),
+        )
     if commit:
         conn.commit()

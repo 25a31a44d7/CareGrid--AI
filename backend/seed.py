@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 
 from backend.db import append_audit_log, init_schema, utc_now_iso
+from backend.migrations import DEFAULT_DEMO_HOSPITAL_ID, DEFAULT_DEMO_HOSPITAL_NAME
 
 UNITS_SEED = [
     ("ED", "Emergency Department", 5, 1, 5, 1),
@@ -144,9 +145,16 @@ BARRIERS_SEED = [
 
 
 def ensure_seeded(conn: sqlite3.Connection) -> None:
-    init_schema(conn)
+    has_units = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='units'"
+    ).fetchone()
+    if has_units is None:
+        init_schema(conn)
+        reset_demo_data(conn, actor="System Bootstrap", log_event=True, event_type="system_seed")
+        return
     count = conn.execute("SELECT COUNT(*) FROM units").fetchone()[0]
     if count == 0:
+        init_schema(conn)
         reset_demo_data(conn, actor="System Bootstrap", log_event=True, event_type="system_seed")
 
 
@@ -154,74 +162,109 @@ def reset_demo_data(
     conn: sqlite3.Connection,
     *,
     actor: str = "Shift Operations Lead",
+    user_id: str | None = None,
+    hospital_id: str = DEFAULT_DEMO_HOSPITAL_ID,
     log_event: bool = True,
     event_type: str = "demo_reset",
+    demo_mode: bool = False,
 ) -> None:
     init_schema(conn)
     now = utc_now_iso()
     with conn:
-        conn.execute("DELETE FROM proposals")
-        conn.execute("DELETE FROM discharge_barriers")
-        conn.execute("DELETE FROM patients")
-        conn.execute("DELETE FROM staff")
-        conn.execute("DELETE FROM beds")
-        conn.execute("DELETE FROM units")
-        conn.execute("DELETE FROM agent_runs")
-        if event_type == "system_seed":
-            conn.execute("DELETE FROM audit_logs")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO hospitals (id, name, data_source, is_active, created_at)
+            VALUES (?, ?, 'SYNTHETIC_DEMO', 1, ?)
+            """,
+            (hospital_id, DEFAULT_DEMO_HOSPITAL_NAME, now),
+        )
+
+        # Delete ONLY eligible synthetic demonstration records for this hospital; preserve AUTHORIZED_HOSPITAL & REAL_PUBLIC
+        for tbl in (
+            "proposals",
+            "discharge_barriers",
+            "patients",
+            "staff",
+            "beds",
+            "units",
+            "agent_runs",
+        ):
+            conn.execute(
+                f"DELETE FROM {tbl} WHERE hospital_id = ? AND data_source = 'SYNTHETIC_DEMO'",
+                (hospital_id,),
+            )
 
         conn.executemany(
             """
-            INSERT INTO units (id, name, total_beds, compatible_acuity_min, compatible_acuity_max, is_emergency)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO units (
+                id, name, total_beds, compatible_acuity_min, compatible_acuity_max, is_emergency,
+                hospital_id, data_source
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'SYNTHETIC_DEMO')
             """,
-            UNITS_SEED,
+            [(*row, hospital_id) for row in UNITS_SEED],
         )
         conn.executemany(
             """
-            INSERT INTO beds (id, label, unit_id, status, patient_code, notes)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO beds (
+                id, label, unit_id, status, patient_code, notes, hospital_id, data_source
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'SYNTHETIC_DEMO')
             """,
-            BEDS_SEED,
+            [(*row, hospital_id) for row in BEDS_SEED],
         )
         conn.executemany(
             """
-            INSERT INTO staff (id, synthetic_name, role, unit_id, active, current_load, max_load, shift_label)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO staff (
+                id, synthetic_name, role, unit_id, active, current_load, max_load, shift_label,
+                hospital_id, data_source
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNTHETIC_DEMO')
             """,
-            STAFF_SEED,
+            [(*row, hospital_id) for row in STAFF_SEED],
         )
         conn.executemany(
             """
             INSERT INTO patients (
                 id, synthetic_code, acuity_level, wait_minutes, target_unit, arrival_type,
-                status, assigned_bed_id, assigned_doctor_id, assigned_nurse_id, operational_note
+                status, assigned_bed_id, assigned_doctor_id, assigned_nurse_id, operational_note,
+                hospital_id, data_source
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNTHETIC_DEMO')
             """,
-            PATIENTS_SEED,
+            [(*row, hospital_id) for row in PATIENTS_SEED],
         )
         conn.executemany(
             """
             INSERT INTO discharge_barriers (
-                id, bed_id, unit_id, patient_code, barrier_type, summary, status, ready_to_clear, updated_at
+                id, bed_id, unit_id, patient_code, barrier_type, summary, status, ready_to_clear, updated_at,
+                hospital_id, data_source
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNTHETIC_DEMO')
             """,
-            [(*row, now) for row in BARRIERS_SEED],
+            [(*row, now, hospital_id) for row in BARRIERS_SEED],
         )
 
-        append_audit_log(
-            conn,
-            event_type=event_type,
-            actor=actor,
-            summary="Initialized CareGrid synthetic demo scenario (30 beds / 5 ED, 12 arrivals, 8 doctors, 15 nurses).",
-            details={
-                "beds": 30,
-                "emergency_beds": 5,
-                "incoming_patients": 12,
-                "doctors": 8,
-                "nurses": 15,
-                "discharge_barriers": len(BARRIERS_SEED),
-            },
-        )
+        if log_event:
+            append_audit_log(
+                conn,
+                event_type=event_type,
+                actor=actor,
+                user_id=user_id,
+                hospital_id=hospital_id,
+                action=event_type,
+                entity_type="hospital",
+                entity_id=hospital_id,
+                outcome="SUCCESS",
+                summary="Initialized CareGrid synthetic demo scenario (30 beds / 5 ED, 12 arrivals, 8 doctors, 15 nurses).",
+                details={
+                    "beds": 30,
+                    "emergency_beds": 5,
+                    "incoming_patients": 12,
+                    "doctors": 8,
+                    "nurses": 15,
+                    "discharge_barriers": len(BARRIERS_SEED),
+                    "preserved_non_synthetic": True,
+                    **({"demo_mode": True} if demo_mode else {}),
+                },
+            )

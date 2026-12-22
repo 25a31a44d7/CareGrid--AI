@@ -1,14 +1,46 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Search, Users, X } from "lucide-react";
 import { CommandLayout } from "../components/CommandLayout";
+import { KpiCard, StateNotice, StatusBadge } from "../components/ui";
 import { useCareGrid } from "../context/CareGridContext";
 
 export function StaffManagementPage() {
   const { data } = useCareGrid();
-  const [roleFilter, setRoleFilter] = useState<"ALL" | "doctor" | "nurse">("ALL");
-  const [unitFilter, setUnitFilter] = useState("ALL");
-  const [availabilityFilter, setAvailabilityFilter] = useState<"ALL" | "active" | "inactive">("ALL");
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const rawRole = searchParams.get("role") || "ALL";
+  const roleFilter: "ALL" | "doctor" | "nurse" =
+    rawRole === "doctor" || rawRole === "nurse" ? rawRole : "ALL";
+  const unitFilter = searchParams.get("unit") || "ALL";
+  const rawAvail = searchParams.get("availability") || "ALL";
+  const availabilityFilter: "ALL" | "active" | "inactive" =
+    rawAvail === "active" || rawAvail === "inactive" ? rawAvail : "ALL";
+  const searchTerm = searchParams.get("q") || "";
+  const highlightedStaffId = searchParams.get("highlight") || "";
+
+  const updateParams = (
+    updates: Record<string, string | null>,
+    options?: { replace?: boolean }
+  ) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      if (!v || v === "ALL") {
+        next.delete(k);
+      } else {
+        next.set(k, v);
+      }
+    }
+    setSearchParams(next, { replace: options?.replace ?? false });
+  };
+
+  useEffect(() => {
+    if (!highlightedStaffId) return;
+    const el = document.getElementById(`staff-row-${highlightedStaffId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [highlightedStaffId]);
 
   const filteredStaff = useMemo(() => {
     if (!data) return [];
@@ -32,7 +64,9 @@ export function StaffManagementPage() {
   if (!data) {
     return (
       <CommandLayout title="Staff Management">
-        <div className="card">Loading staff directory...</div>
+        <div className="card">
+          <StateNotice kind="loading" message="Loading staff directory..." />
+        </div>
       </CommandLayout>
     );
   }
@@ -42,10 +76,7 @@ export function StaffManagementPage() {
     roleFilter !== "ALL" || unitFilter !== "ALL" || availabilityFilter !== "ALL" || searchTerm.trim() !== "";
 
   const clearFilters = () => {
-    setRoleFilter("ALL");
-    setUnitFilter("ALL");
-    setAvailabilityFilter("ALL");
-    setSearchTerm("");
+    updateParams({ role: null, unit: null, availability: null, q: null, highlight: null });
   };
 
   return (
@@ -57,34 +88,38 @@ export function StaffManagementPage() {
       </div>
 
       <section className="kpi-grid-4">
-        <div className="kpi-card">
-          <div className="kpi-label"><span>Doctors Active</span><Users size={15} color="var(--primary)" /></div>
-          <div className="kpi-value">{summary.active_doctors} / {summary.total_doctors}</div>
-          <div className="kpi-sub">{summary.total_doctors - summary.active_doctors} off-shift</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label"><span>Nurses Active</span><Users size={15} color="var(--teal)" /></div>
-          <div className="kpi-value">{summary.active_nurses} / {summary.total_nurses}</div>
-          <div className="kpi-sub">{summary.total_nurses - summary.active_nurses} off-shift</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label"><span>Open MD Slots</span><Users size={15} color="var(--success)" /></div>
-          <div className="kpi-value">
-            {data.staff
-              .filter((s) => s.role === "doctor" && s.active)
-              .reduce((acc, s) => acc + Math.max(0, s.max_load - s.current_load), 0)}
-          </div>
-          <div className="kpi-sub">Across active doctors</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label"><span>Open RN Slots</span><Users size={15} color="var(--success)" /></div>
-          <div className="kpi-value">
-            {data.staff
-              .filter((s) => s.role === "nurse" && s.active)
-              .reduce((acc, s) => acc + Math.max(0, s.max_load - s.current_load), 0)}
-          </div>
-          <div className="kpi-sub">Across active nurses</div>
-        </div>
+        <KpiCard
+          label="Doctors Active"
+          value={`${summary.active_doctors} / ${summary.total_doctors}`}
+          description={`${summary.total_doctors - summary.active_doctors} physician(s) currently off-shift.`}
+          icon={<Users size={15} color="var(--primary)" />}
+          accent="navy"
+        />
+        <KpiCard
+          label="Nurses Active"
+          value={`${summary.active_nurses} / ${summary.total_nurses}`}
+          description={`${summary.total_nurses - summary.active_nurses} nurse(s) currently off-shift.`}
+          icon={<Users size={15} color="var(--teal)" />}
+          accent="teal"
+        />
+        <KpiCard
+          label="Open MD Slots"
+          value={data.staff
+            .filter((s) => s.role === "doctor" && s.active)
+            .reduce((acc, s) => acc + Math.max(0, s.max_load - s.current_load), 0)}
+          description="Remaining physician patient capacity across active doctors."
+          icon={<Users size={15} color="var(--success)" />}
+          accent="success"
+        />
+        <KpiCard
+          label="Open RN Slots"
+          value={data.staff
+            .filter((s) => s.role === "nurse" && s.active)
+            .reduce((acc, s) => acc + Math.max(0, s.max_load - s.current_load), 0)}
+          description="Remaining nursing assignment capacity across active nurses."
+          icon={<Users size={15} color="var(--success)" />}
+          accent="success"
+        />
       </section>
 
       <section className="card">
@@ -95,7 +130,7 @@ export function StaffManagementPage() {
               role="tab"
               aria-selected={roleFilter === "ALL"}
               className={`tab-pill ${roleFilter === "ALL" ? "active" : ""}`}
-              onClick={() => setRoleFilter("ALL")}
+              onClick={() => updateParams({ role: null })}
             >
               All ({summary.total_doctors + summary.total_nurses})
             </button>
@@ -104,7 +139,7 @@ export function StaffManagementPage() {
               role="tab"
               aria-selected={roleFilter === "doctor"}
               className={`tab-pill ${roleFilter === "doctor" ? "active" : ""}`}
-              onClick={() => setRoleFilter("doctor")}
+              onClick={() => updateParams({ role: "doctor" })}
             >
               Doctors ({summary.total_doctors})
             </button>
@@ -113,7 +148,7 @@ export function StaffManagementPage() {
               role="tab"
               aria-selected={roleFilter === "nurse"}
               className={`tab-pill ${roleFilter === "nurse" ? "active" : ""}`}
-              onClick={() => setRoleFilter("nurse")}
+              onClick={() => updateParams({ role: "nurse" })}
             >
               Nurses ({summary.total_nurses})
             </button>
@@ -129,11 +164,17 @@ export function StaffManagementPage() {
               style={{ width: "100%", paddingLeft: 30 }}
               placeholder="Search staff ID or name..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => updateParams({ q: e.target.value }, { replace: true })}
+              aria-label="Search staff"
             />
           </div>
 
-          <select className="select" value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)} aria-label="Unit filter">
+          <select
+            className="select"
+            value={unitFilter}
+            onChange={(e) => updateParams({ unit: e.target.value })}
+            aria-label="Unit filter"
+          >
             <option value="ALL">All Units</option>
             {data.units.map((u) => (
               <option key={u.id} value={u.id}>{u.name}</option>
@@ -143,7 +184,7 @@ export function StaffManagementPage() {
           <select
             className="select"
             value={availabilityFilter}
-            onChange={(e) => setAvailabilityFilter(e.target.value as "ALL" | "active" | "inactive")}
+            onChange={(e) => updateParams({ availability: e.target.value })}
             aria-label="Availability filter"
           >
             <option value="ALL">All Availability</option>
@@ -159,7 +200,18 @@ export function StaffManagementPage() {
         </div>
 
         {filteredStaff.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--text-muted)" }}>No staff members match the active filters.</p>
+          <StateNotice
+            kind="empty"
+            title="No matching staff members"
+            message="No clinicians match the active role, unit, availability, or search filters."
+            action={
+              hasFilters ? (
+                <button type="button" className="btn btn-sm" onClick={clearFilters}>
+                  Clear Filters
+                </button>
+              ) : undefined
+            }
+          />
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -172,7 +224,7 @@ export function StaffManagementPage() {
                   <th>Availability</th>
                   <th>Workload</th>
                   <th>Capacity</th>
-                  <th style={{ minWidth: 140 }}>Utilization</th>
+                  <th style={{ minWidth: 165 }}>Utilization</th>
                 </tr>
               </thead>
               <tbody>
@@ -186,28 +238,35 @@ export function StaffManagementPage() {
                     ? "var(--warning)"
                     : "var(--teal)";
                   return (
-                    <tr key={member.id} style={{ opacity: member.active ? 1 : 0.62 }}>
-                      <td><code>{member.id}</code></td>
+                    <tr
+                      id={`staff-row-${member.id}`}
+                      key={member.id}
+                      className={highlightedStaffId === member.id ? "row-highlighted" : ""}
+                      style={{ opacity: member.active ? 1 : 0.62 }}
+                    >
+                      <td className="cell-nowrap"><code>{member.id}</code></td>
                       <td><strong>{member.synthetic_name}</strong></td>
-                      <td>
-                        <span className={`badge ${member.role === "doctor" ? "badge-navy" : "badge-teal"}`}>
+                      <td className="cell-nowrap">
+                        <StatusBadge tone={member.role === "doctor" ? "navy" : "teal"}>
                           {member.role === "doctor" ? "Doctor" : "Nurse"}
-                        </span>
+                        </StatusBadge>
                       </td>
-                      <td>{member.unit_id}</td>
-                      <td>
-                        <span className={`badge ${member.active ? "badge-success" : "badge-critical"}`}>
+                      <td className="cell-nowrap">{member.unit_id}</td>
+                      <td className="cell-nowrap">
+                        <StatusBadge tone={member.active ? "success" : "critical"}>
                           {member.active ? `Active (${member.shift_label})` : "Off-Shift"}
-                        </span>
+                        </StatusBadge>
                       </td>
-                      <td><strong>{member.current_load}</strong></td>
-                      <td>{member.max_load} max</td>
-                      <td>
+                      <td className="num cell-nowrap"><strong>{member.current_load}</strong></td>
+                      <td className="num cell-nowrap">{member.max_load} max</td>
+                      <td className="cell-nowrap">
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                           <div className="progress-track" style={{ height: 7 }}>
                             <div className="progress-fill" style={{ width: `${pct}%`, background: fillColor }} />
                           </div>
-                          <span style={{ fontSize: "0.76rem", color: "var(--text-muted)", minWidth: 32 }}>{pct}%</span>
+                          <span className="num" style={{ fontSize: "0.76rem", color: "var(--text-muted)", minWidth: 42, whiteSpace: "nowrap", textAlign: "right" }}>
+                            {pct}%
+                          </span>
                         </div>
                       </td>
                     </tr>

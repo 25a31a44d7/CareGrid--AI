@@ -1,17 +1,37 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Eye, Search, X } from "lucide-react";
 import { CommandLayout } from "../components/CommandLayout";
 import { DetailModal } from "../components/DetailModal";
+import { SectionCard, StateNotice, StatusBadge } from "../components/ui";
 import { useCareGrid } from "../context/CareGridContext";
 import type { Patient } from "../types";
 
 export function PatientFlowPage() {
   const { data } = useCareGrid();
-  const [unitFilter, setUnitFilter] = useState("ALL");
-  const [acuityFilter, setAcuityFilter] = useState("ALL");
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
+
+  const unitFilter = searchParams.get("unit") || "ALL";
+  const acuityFilter = searchParams.get("acuity") || "ALL";
+  const statusFilter = searchParams.get("status") || "ALL";
+  const searchTerm = searchParams.get("q") || "";
+  const highlightedId = searchParams.get("highlight") || "";
+
+  const updateParams = (
+    updates: Record<string, string | null>,
+    options?: { replace?: boolean }
+  ) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      if (!v || v === "ALL") {
+        next.delete(k);
+      } else {
+        next.set(k, v);
+      }
+    }
+    setSearchParams(next, { replace: options?.replace ?? false });
+  };
 
   const filtered = useMemo(() => {
     if (!data) return [];
@@ -21,7 +41,7 @@ export function PatientFlowPage() {
       if (statusFilter !== "ALL" && p.status !== statusFilter) return false;
       if (
         searchTerm.trim() &&
-        !`${p.synthetic_code} ${p.target_unit} ${p.arrival_type} ${p.assigned_bed_id || ""}`
+        !`${p.id} ${p.synthetic_code} ${p.target_unit} ${p.arrival_type} ${p.assigned_bed_id || ""}`
           .toLowerCase()
           .includes(searchTerm.trim().toLowerCase())
       ) {
@@ -31,10 +51,20 @@ export function PatientFlowPage() {
     });
   }, [acuityFilter, data, searchTerm, statusFilter, unitFilter]);
 
+  useEffect(() => {
+    if (!highlightedId) return;
+    const el = document.getElementById(`patient-row-${highlightedId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [highlightedId]);
+
   if (!data) {
     return (
       <CommandLayout title="Patient Flow">
-        <div className="card">Loading patient queue...</div>
+        <div className="card">
+          <StateNotice kind="loading" message="Loading patient queue..." />
+        </div>
       </CommandLayout>
     );
   }
@@ -43,10 +73,7 @@ export function PatientFlowPage() {
     unitFilter !== "ALL" || acuityFilter !== "ALL" || statusFilter !== "ALL" || searchTerm.trim() !== "";
 
   const clearFilters = () => {
-    setUnitFilter("ALL");
-    setAcuityFilter("ALL");
-    setStatusFilter("ALL");
-    setSearchTerm("");
+    updateParams({ unit: null, acuity: null, status: null, q: null, highlight: null });
   };
 
   const assignedDoc = selectedPatient?.assigned_doctor_id
@@ -64,10 +91,7 @@ export function PatientFlowPage() {
         </p>
       </div>
 
-      <section className="card">
-        <div className="card-header">
-          <h2 className="card-title">Incoming Patient Queue ({filtered.length} of {data.patients.length})</h2>
-        </div>
+      <SectionCard title={`Incoming Patient Queue (${filtered.length} of ${data.patients.length})`}>
 
         <div className="toolbar">
           <div style={{ position: "relative", flex: "1 1 210px", maxWidth: 280 }}>
@@ -77,18 +101,29 @@ export function PatientFlowPage() {
               style={{ width: "100%", paddingLeft: 30 }}
               placeholder="Search synthetic ID or source..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => updateParams({ q: e.target.value }, { replace: true })}
+              aria-label="Search patients"
             />
           </div>
 
-          <select className="select" value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)} aria-label="Unit filter">
+          <select
+            className="select"
+            value={unitFilter}
+            onChange={(e) => updateParams({ unit: e.target.value })}
+            aria-label="Unit filter"
+          >
             <option value="ALL">All Units</option>
             {data.units.map((u) => (
               <option key={u.id} value={u.id}>{u.name}</option>
             ))}
           </select>
 
-          <select className="select" value={acuityFilter} onChange={(e) => setAcuityFilter(e.target.value)} aria-label="Acuity filter">
+          <select
+            className="select"
+            value={acuityFilter}
+            onChange={(e) => updateParams({ acuity: e.target.value })}
+            aria-label="Acuity filter"
+          >
             <option value="ALL">All Acuity Tiers</option>
             <option value="1">Tier 1 (Critical)</option>
             <option value="2">Tier 2 (High)</option>
@@ -97,7 +132,12 @@ export function PatientFlowPage() {
             <option value="5">Tier 5 (Low)</option>
           </select>
 
-          <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Status filter">
+          <select
+            className="select"
+            value={statusFilter}
+            onChange={(e) => updateParams({ status: e.target.value })}
+            aria-label="Status filter"
+          >
             <option value="ALL">All Statuses</option>
             <option value="waiting">Waiting</option>
             <option value="admitted">Admitted</option>
@@ -111,7 +151,18 @@ export function PatientFlowPage() {
         </div>
 
         {filtered.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--text-muted)" }}>No synthetic patient records match the active filters.</p>
+          <StateNotice
+            kind="empty"
+            title="No matching synthetic patients"
+            message="No synthetic patient records match the active unit, acuity, status, or search filters."
+            action={
+              hasFilters ? (
+                <button type="button" className="btn btn-sm" onClick={clearFilters}>
+                  Clear Filters
+                </button>
+              ) : undefined
+            }
+          />
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -129,35 +180,42 @@ export function PatientFlowPage() {
               </thead>
               <tbody>
                 {filtered.map((pt) => (
-                  <tr key={pt.id}>
+                  <tr
+                    id={`patient-row-${pt.id}`}
+                    key={pt.id}
+                    className={highlightedId === pt.id ? "row-highlighted" : ""}
+                  >
                     <td><strong>{pt.synthetic_code}</strong></td>
                     <td>
-                      <span
-                        className={`badge ${
+                      <StatusBadge
+                        tone={
                           pt.acuity_level <= 2
-                            ? "badge-critical"
+                            ? "critical"
                             : pt.acuity_level === 3
-                            ? "badge-warning"
-                            : "badge-navy"
-                        }`}
+                            ? "warning"
+                            : "navy"
+                        }
                       >
                         Tier {pt.acuity_level}
-                      </span>
+                      </StatusBadge>
                     </td>
-                    <td><strong>{pt.wait_minutes} min</strong></td>
-                    <td><span className="badge badge-teal">{pt.target_unit}</span></td>
+                    <td className="num"><strong>{pt.wait_minutes} min</strong></td>
+                    <td><StatusBadge tone="teal">{pt.target_unit}</StatusBadge></td>
                     <td style={{ color: "var(--text-muted)" }}>{pt.arrival_type}</td>
                     <td>
-                      <span className={`badge ${pt.status === "admitted" ? "badge-success" : "badge-warning"}`}>
+                      <StatusBadge tone={pt.status === "admitted" ? "success" : "warning"}>
                         {pt.status === "admitted" ? "Admitted" : "Waiting"}
-                      </span>
+                      </StatusBadge>
                     </td>
                     <td>{pt.assigned_bed_id || "—"}</td>
                     <td>
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => setSelectedPatient(pt)}
+                        onClick={() => {
+                          updateParams({ highlight: pt.id });
+                          setSelectedPatient(pt);
+                        }}
                       >
                         <Eye size={13} /> View Details
                       </button>
@@ -168,7 +226,7 @@ export function PatientFlowPage() {
             </table>
           </div>
         )}
-      </section>
+      </SectionCard>
 
       <DetailModal
         open={selectedPatient !== null}

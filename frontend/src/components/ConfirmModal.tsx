@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, RotateCcw, X, XCircle } from "lucide-react";
 
 interface ConfirmModalProps {
@@ -29,6 +29,30 @@ export function ConfirmModal({
   extra,
 }: ConfirmModalProps) {
   const [note, setNote] = useState("");
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const noteInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const focusTimer = window.setTimeout(() => {
+      if (noteLabel && noteInputRef.current) {
+        noteInputRef.current.focus();
+      } else {
+        closeBtnRef.current?.focus();
+      }
+    }, 10);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        setNote("");
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [busy, noteLabel, onCancel, open]);
 
   if (!open) return null;
 
@@ -66,7 +90,14 @@ export function ConfirmModal({
           <h3 id="confirm-modal-title" className="card-title">
             {icon} {title}
           </h3>
-          <button type="button" className="btn btn-sm" onClick={handleClose} aria-label="Close confirmation dialog">
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={handleClose}
+            aria-label="Close confirmation dialog"
+          >
             <X size={14} />
           </button>
         </div>
@@ -111,6 +142,7 @@ export function ConfirmModal({
               {noteLabel}
             </label>
             <input
+              ref={noteInputRef}
               id="confirm-note-input"
               className="input"
               style={{ width: "100%" }}

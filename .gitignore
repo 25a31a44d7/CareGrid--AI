@@ -2,6 +2,9 @@
 __pycache__/
 *.pyc
 .env
+.env.*
+!.env.example
+!frontend/.env.example
 data/
 *.db
 *.db-journal
@@ -10,4 +13,8 @@ data/
 *.bak
 frontend/node_modules/
 frontend/dist/
+.vercel/
+*.tsbuildinfo
+*.sqlite
+*.sqlite3
 .pytest_cache/

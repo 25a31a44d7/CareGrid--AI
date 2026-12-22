@@ -18,6 +18,8 @@ class UnitOut(BaseModel):
     compatible_acuity_min: int
     compatible_acuity_max: int
     is_emergency: bool
+    hospital_id: str = "HOSP-DEMO-01"
+    data_source: Literal["SYNTHETIC_DEMO", "AUTHORIZED_HOSPITAL", "REAL_PUBLIC"] = "SYNTHETIC_DEMO"
 
 
 class BedOut(BaseModel):
@@ -27,6 +29,8 @@ class BedOut(BaseModel):
     status: Literal["available", "occupied", "cleaning", "blocked"]
     patient_code: str | None = None
     notes: str | None = None
+    hospital_id: str = "HOSP-DEMO-01"
+    data_source: Literal["SYNTHETIC_DEMO", "AUTHORIZED_HOSPITAL", "REAL_PUBLIC"] = "SYNTHETIC_DEMO"
 
 
 class PatientOut(BaseModel):
@@ -42,6 +46,8 @@ class PatientOut(BaseModel):
     assigned_doctor_id: str | None = None
     assigned_nurse_id: str | None = None
     operational_note: str
+    hospital_id: str = "HOSP-DEMO-01"
+    data_source: Literal["SYNTHETIC_DEMO", "AUTHORIZED_HOSPITAL", "REAL_PUBLIC"] = "SYNTHETIC_DEMO"
 
 
 class StaffOut(BaseModel):
@@ -53,6 +59,8 @@ class StaffOut(BaseModel):
     current_load: int
     max_load: int
     shift_label: str
+    hospital_id: str = "HOSP-DEMO-01"
+    data_source: Literal["SYNTHETIC_DEMO", "AUTHORIZED_HOSPITAL", "REAL_PUBLIC"] = "SYNTHETIC_DEMO"
 
 
 class DischargeBarrierOut(BaseModel):
@@ -65,6 +73,8 @@ class DischargeBarrierOut(BaseModel):
     status: Literal["active", "ready_for_review", "resolved"]
     ready_to_clear: bool
     updated_at: str
+    hospital_id: str = "HOSP-DEMO-01"
+    data_source: Literal["SYNTHETIC_DEMO", "AUTHORIZED_HOSPITAL", "REAL_PUBLIC"] = "SYNTHETIC_DEMO"
 
 
 class ProposalOut(BaseModel):
@@ -87,7 +97,12 @@ class ProposalOut(BaseModel):
     created_at: str
     decided_at: str | None = None
     decided_by: str | None = None
+    reviewer_role: str | None = None
     decision_note: str | None = None
+    audit_event_id: int | None = None
+    audit_summary: str | None = None
+    hospital_id: str = "HOSP-DEMO-01"
+    data_source: Literal["SYNTHETIC_DEMO", "AUTHORIZED_HOSPITAL", "REAL_PUBLIC"] = "SYNTHETIC_DEMO"
 
 
 class AuditLogOut(BaseModel):
@@ -97,6 +112,12 @@ class AuditLogOut(BaseModel):
     actor: str
     summary: str
     details: dict[str, Any]
+    hospital_id: str = "HOSP-DEMO-01"
+    user_id: str | None = None
+    action: str | None = None
+    entity_type: str | None = None
+    entity_id: str | None = None
+    outcome: str = "SUCCESS"
 
 
 class AgentOutputOut(BaseModel):
@@ -105,6 +126,7 @@ class AgentOutputOut(BaseModel):
     status: str
     summary: str
     highlights: list[str]
+    error: str | None = None
 
 
 class AlertOut(BaseModel):
@@ -117,6 +139,9 @@ class AlertOut(BaseModel):
 class AgentRunOut(BaseModel):
     run_id: str
     timestamp: str
+    status: Literal["completed", "failed", "partial"] = "completed"
+    failed_agent: str | None = None
+    failure_reason: str | None = None
     orchestration_mode: Literal["langgraph", "deterministic_fallback"]
     optimizer_mode: Literal["ortools", "deterministic_fallback"]
     llm_mode: Literal["gemini", "deterministic_local"]
@@ -145,6 +170,12 @@ class SummaryStatsOut(BaseModel):
 
 class DashboardOut(BaseModel):
     disclaimer: str
+    demo_mode: bool = False
+    demo_login_enabled: bool = False
+    access_mode: Literal["public_readonly_demo", "authenticated"] = "authenticated"
+    audit_logs_restricted: bool = False
+    hospital_id: str = "HOSP-DEMO-01"
+    data_sources_present: list[str] = Field(default_factory=lambda: ["SYNTHETIC_DEMO"])
     runtime_modes: dict[str, str]
     summary: SummaryStatsOut
     units: list[UnitOut]
@@ -154,7 +185,45 @@ class DashboardOut(BaseModel):
     discharge_barriers: list[DischargeBarrierOut]
     proposals: list[ProposalOut]
     latest_agent_run: AgentRunOut | None = None
-    audit_logs: list[AuditLogOut]
+    audit_logs: list[AuditLogOut] = Field(default_factory=list)
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class UserOut(BaseModel):
+    id: str
+    username: str
+    display_name: str
+    role: Literal["ADMIN", "COORDINATOR", "APPROVER", "VIEWER"]
+    hospital_id: str
+
+
+class LoginOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_at: str
+    user: UserOut
+
+
+class DemoLoginRequest(BaseModel):
+    role: Literal["ADMIN", "APPROVER", "COORDINATOR", "VIEWER"]
+
+
+class DemoLoginOut(BaseModel):
+    token_type: Literal["httponly_cookie"] = "httponly_cookie"
+    expires_at: str
+    user: UserOut
+
+
+class CreateUserRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=60)
+    display_name: str = Field(min_length=2, max_length=80)
+    role: Literal["ADMIN", "COORDINATOR", "APPROVER", "VIEWER"]
+    password: str = Field(min_length=8, max_length=200)
+    hospital_id: str = Field(default="HOSP-DEMO-01", min_length=2, max_length=60)
 
 
 class ProposalDecisionRequest(BaseModel):
@@ -169,7 +238,7 @@ class AnalyzeRequest(BaseModel):
 
 class SurgeSimulationRequest(BaseModel):
     additional_patients: int = Field(default=6, ge=1, le=30)
-    target_unit: str = Field(default="MIXED")
+    target_unit: str = Field(default="MIXED", min_length=1, max_length=40)
     acuity_tier: int | Literal["MIXED"] = Field(default="MIXED")
     include_ready_discharges: bool = Field(default=False)
     actor: str = Field(default="Operations Coordinator", min_length=1, max_length=80)
@@ -203,6 +272,7 @@ class ProjectedUnitOutcomeOut(BaseModel):
 
 class SurgeSimulationOut(BaseModel):
     dry_run: bool = True
+    stateless_public_preview: bool = False
     disclaimer: str
     optimizer_mode: Literal["ortools", "deterministic_fallback"]
     additional_patients_requested: int
@@ -215,3 +285,26 @@ class SurgeSimulationOut(BaseModel):
     placements: list[ProjectedPlacementOut]
     alerts: list[AlertOut]
     summary_text: str
+
+
+class DischargeQueueItemOut(BaseModel):
+    barrier_id: str
+    bed_id: str
+    unit_id: str
+    patient_code: str
+    barrier_type: str
+    barrier_status: str
+    outcome: Literal["queued", "skipped"]
+    category: Literal["queued", "already_queued", "unresolved_barrier", "ineligible", "failed"]
+    reason: str
+    proposal_id: str | None = None
+
+
+class QueueReadyDischargesOut(BaseModel):
+    dashboard: DashboardOut
+    queued: list[DischargeQueueItemOut]
+    skipped: list[DischargeQueueItemOut]
+    already_queued: list[DischargeQueueItemOut]
+    unresolved_barrier: list[DischargeQueueItemOut]
+    ineligible: list[DischargeQueueItemOut]
+    failed: list[DischargeQueueItemOut]

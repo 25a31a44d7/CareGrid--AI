@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { AlertTriangle, Flame, ShieldCheck, X } from "lucide-react";
+import { Flame, Lock, ShieldCheck, X } from "lucide-react";
 import { SurgeComparisonChart } from "../components/Charts";
 import { CommandLayout } from "../components/CommandLayout";
+import { KpiCard, SectionCard, StateNotice, StatusBadge } from "../components/ui";
 import { useCareGrid } from "../context/CareGridContext";
+import { getCoordinatorActionDisabledReason } from "../utils/operationFeedback";
 
 export function EmergencySimulationPage() {
-  const { data, simResult, busy, runSimulation, clearSimulation } = useCareGrid();
+  const { data, simResult, simError, busy, isPublicDemo, canSimulate, runSimulation, clearSimulation } = useCareGrid();
   const [additionalPatientsInput, setAdditionalPatientsInput] = useState("6");
   const [targetUnit, setTargetUnit] = useState("MIXED");
   const [acuityTier, setAcuityTier] = useState("MIXED");
@@ -15,16 +17,22 @@ export function EmergencySimulationPage() {
   if (!data) {
     return (
       <CommandLayout title="Emergency Simulation">
-        <div className="card">Loading surge simulation...</div>
+        <div className="card">
+          <StateNotice kind="loading" message="Loading surge simulation..." />
+        </div>
       </CommandLayout>
     );
   }
 
+  const maxAdditionalPatients = isPublicDemo ? 20 : 30;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = Number.parseInt(additionalPatientsInput.trim(), 10);
-    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 30) {
-      setValidationError("Enter a whole number of additional incoming patients between 1 and 30.");
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > maxAdditionalPatients) {
+      setValidationError(
+        `Enter a whole number of additional incoming patients between 1 and ${maxAdditionalPatients}.`
+      );
       return;
     }
     setValidationError(null);
@@ -65,13 +73,13 @@ export function EmergencySimulationPage() {
         >
           <div>
             <label htmlFor="sim-add" style={{ display: "block", fontSize: "0.76rem", fontWeight: 600, marginBottom: 4 }}>
-              Additional Incoming Patients (1&ndash;30)
+              Additional Incoming Patients (1&ndash;{maxAdditionalPatients})
             </label>
             <input
               id="sim-add"
               type="number"
               min={1}
-              max={30}
+              max={maxAdditionalPatients}
               className="input"
               style={{ width: "100%" }}
               value={additionalPatientsInput}
@@ -119,13 +127,23 @@ export function EmergencySimulationPage() {
 
           <button
             type="submit"
-            className="btn btn-navy"
-            disabled={busy !== null}
-            title="Run an isolated dry-run projection (does not modify live records)"
+            className="btn btn-primary"
+            disabled={busy !== null || !canSimulate}
+            title={
+              canSimulate
+                ? "Run an isolated dry-run projection (does not modify live records)"
+                : getCoordinatorActionDisabledReason(canSimulate) || undefined
+            }
           >
             <Flame size={15} /> {busy === "simulating" ? "Running Simulation..." : "Run Simulation"}
           </button>
         </form>
+
+        {!canSimulate && (
+          <div className="inline-disabled-reason" style={{ marginTop: 10 }}>
+            <Lock size={12} /> {getCoordinatorActionDisabledReason(canSimulate)}
+          </div>
+        )}
 
         {validationError && (
           <div className="toast toast-error" role="alert" style={{ marginTop: 12, marginBottom: 0 }}>
@@ -134,105 +152,104 @@ export function EmergencySimulationPage() {
         )}
       </section>
 
-      {/* Dry-Run Results Panel */}
-      {simResult ? (
-        <section className="card card-dryrun">
-          <div className="card-header">
-            <h2 className="card-title">Dry-Run Projected Outcomes</h2>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span className="badge badge-warning">DRY RUN &middot; LIVE RECORDS UNCHANGED</span>
+      {/* Surge Comparison Chart (present before and after dry run; empty state before first run) */}
+      <div className="dashboard-section" aria-label="Surge Capacity vs. Demand Comparison">
+        <SectionCard
+          title="Current Capacity vs. Simulated Demand"
+          icon={<Flame size={16} color="var(--teal)" />}
+          actions={
+            simResult ? (
               <button type="button" className="btn btn-sm" onClick={clearSimulation} title="Clear dry-run projection results">
                 <X size={13} /> Clear Results
               </button>
+            ) : undefined
+          }
+        >
+          <SurgeComparisonChart
+            simResult={simResult}
+            loading={busy === "simulating"}
+            error={simError}
+          />
+        </SectionCard>
+      </div>
+
+      {/* Dry-Run Results (flat top-level sections, zero nested card-in-card) */}
+      {simResult ? (
+        <div className="stack" aria-label="Dry-Run Projected Outcomes">
+          <div className="alert-row alert-info" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 9 }}>
+              <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div>
+                <strong>Dry-Run Projection Only (Live Hospital Data Unchanged):</strong> {simResult.summary_text}
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <StatusBadge tone="warning">DRY RUN</StatusBadge>
             </div>
           </div>
 
           <section className="kpi-grid-4">
-            <div className="kpi-card" style={{ background: "var(--bg-subtle)" }}>
-              <div className="kpi-label"><span>Current Live Occupancy</span></div>
-              <div className="kpi-value">{simResult.overall_current_occupancy_pct}%</div>
-              <div className="kpi-sub">Unchanged live hospital state</div>
-            </div>
-            <div className="kpi-card" style={{ background: "var(--bg-subtle)" }}>
-              <div className="kpi-label"><span>Projected Occupancy</span></div>
-              <div className="kpi-value" style={{ color: "var(--teal)" }}>
-                {simResult.overall_projected_occupancy_pct}%
-              </div>
-              <div className="kpi-sub">Dry-run (+{simResult.additional_patients_requested} arrivals)</div>
-            </div>
-            <div className="kpi-card" style={{ background: "var(--bg-subtle)" }}>
-              <div className="kpi-label"><span>Projected Placements</span></div>
-              <div className="kpi-value" style={{ color: "var(--success)" }}>
-                {simResult.projected_placements_count}
-              </div>
-              <div className="kpi-sub">Of {simResult.total_waiting_considered} total evaluated</div>
-            </div>
-            <div className="kpi-card" style={{ background: "var(--bg-subtle)" }}>
-              <div className="kpi-label"><span>Unmet Demand</span></div>
-              <div
-                className="kpi-value"
-                style={{ color: simResult.unmet_demand_count > 0 ? "var(--critical)" : "var(--success)" }}
-              >
-                {simResult.unmet_demand_count}
-              </div>
-              <div className="kpi-sub">Capacity / staffing shortfall</div>
-            </div>
+            <KpiCard
+              label="Current Live Occupancy"
+              value={`${simResult.overall_current_occupancy_pct}%`}
+              description="Unchanged live hospital state."
+              accent="navy"
+            />
+            <KpiCard
+              label="Projected Occupancy"
+              value={`${simResult.overall_projected_occupancy_pct}%`}
+              description={`Dry-run (+${simResult.additional_patients_requested} arrivals).`}
+              accent="teal"
+              valueColor="var(--teal)"
+            />
+            <KpiCard
+              label="Projected Placements"
+              value={simResult.projected_placements_count}
+              description={`Of ${simResult.total_waiting_considered} total evaluated.`}
+              accent="success"
+              valueColor="var(--success)"
+            />
+            <KpiCard
+              label="Unmet Demand"
+              value={simResult.unmet_demand_count}
+              description="Projected capacity or staffing shortfall."
+              accent={simResult.unmet_demand_count > 0 ? "critical" : "success"}
+              valueColor={simResult.unmet_demand_count > 0 ? "var(--critical)" : "var(--success)"}
+            />
           </section>
 
-          <div className="alert-row alert-info" style={{ marginBottom: 16 }}>
-            <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-            <div>{simResult.summary_text}</div>
-          </div>
-
-          <div className="grid-2" style={{ marginBottom: 18 }}>
-            <div className="card">
-              <div className="card-header">
-                <h3 className="card-title">Live vs. Projected Unit Occupancy</h3>
-              </div>
-              <SurgeComparisonChart outcomes={simResult.unit_outcomes} />
-            </div>
-
-            <div className="card">
-              <div className="card-header">
-                <h3 className="card-title">Unit-Wise Capacity (Dry Run)</h3>
-              </div>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Unit</th>
-                      <th>Live</th>
-                      <th>Projected</th>
-                      <th>Free</th>
-                      <th>Unmet</th>
+          <SectionCard title="Unit-Wise Capacity (Dry Run)">
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Unit</th>
+                    <th>Live</th>
+                    <th>Projected</th>
+                    <th>Free</th>
+                    <th>Unmet</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {simResult.unit_outcomes.map((uo) => (
+                    <tr key={uo.unit_id}>
+                      <td><strong>{uo.unit_name}</strong></td>
+                      <td className="num">{uo.current_occupied}/{uo.total_beds} ({uo.current_occupancy_pct}%)</td>
+                      <td className="num"><strong>{uo.projected_occupied}/{uo.total_beds} ({uo.projected_occupancy_pct}%)</strong></td>
+                      <td className="num">{uo.projected_available}</td>
+                      <td className="num">
+                        <StatusBadge tone={uo.projected_unmet > 0 ? "critical" : "success"}>
+                          {uo.projected_unmet}
+                        </StatusBadge>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {simResult.unit_outcomes.map((uo) => (
-                      <tr key={uo.unit_id}>
-                        <td><strong>{uo.unit_name}</strong></td>
-                        <td>{uo.current_occupied}/{uo.total_beds} ({uo.current_occupancy_pct}%)</td>
-                        <td><strong>{uo.projected_occupied}/{uo.total_beds} ({uo.projected_occupancy_pct}%)</strong></td>
-                        <td>{uo.projected_available}</td>
-                        <td>
-                          {uo.projected_unmet > 0 ? (
-                            <span className="badge badge-critical">{uo.projected_unmet}</span>
-                          ) : (
-                            <span className="badge badge-success">0</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </div>
+          </SectionCard>
 
-          <div className="card">
-            <div className="card-header">
-              <h3 className="card-title">Projected Placements &amp; Unmet Demand ({simResult.placements.length})</h3>
-            </div>
+          <SectionCard title={`Projected Placements & Unmet Demand (${simResult.placements.length})`}>
             <div className="table-wrap">
               <table className="table">
                 <thead>
@@ -250,16 +267,16 @@ export function EmergencySimulationPage() {
                     <tr key={pl.patient_code}>
                       <td><strong>{pl.patient_code}</strong></td>
                       <td>
-                        <span className={`badge ${pl.is_surge_synthetic ? "badge-warning" : "badge-navy"}`}>
+                        <StatusBadge tone={pl.is_surge_synthetic ? "warning" : "navy"}>
                           {pl.is_surge_synthetic ? "Surge" : "Live Queue"}
-                        </span>
+                        </StatusBadge>
                       </td>
                       <td>Tier {pl.acuity_level}</td>
                       <td>{pl.target_unit}</td>
                       <td>
-                        <span className={`badge ${pl.status === "projected_placed" ? "badge-success" : "badge-critical"}`}>
+                        <StatusBadge tone={pl.status === "projected_placed" ? "success" : "critical"}>
                           {pl.status === "projected_placed" ? "Projected Placed" : "Unmet Demand"}
-                        </span>
+                        </StatusBadge>
                       </td>
                       <td style={{ fontSize: "0.81rem", color: "var(--text-muted)" }}>
                         {pl.projected_bed_id
@@ -271,16 +288,9 @@ export function EmergencySimulationPage() {
                 </tbody>
               </table>
             </div>
-          </div>
-        </section>
-      ) : (
-        <section className="card">
-          <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--text-muted)" }}>
-            <AlertTriangle size={17} color="var(--teal)" />
-            <span>Configure parameters above and click <strong>Run Simulation</strong> to view projected outcomes.</span>
-          </div>
-        </section>
-      )}
+          </SectionCard>
+        </div>
+      ) : null}
     </CommandLayout>
   );
 }

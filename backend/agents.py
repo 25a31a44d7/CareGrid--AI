@@ -29,6 +29,10 @@ class CommandCenterState(TypedDict, total=False):
     patients: list[dict[str, Any]]
     staff: list[dict[str, Any]]
     barriers: list[dict[str, Any]]
+    reserved_patient_ids: list[str]
+    reserved_bed_ids: list[str]
+    reserved_barrier_ids: list[str]
+    pending_staff_load: dict[str, int]
     prioritized_patients: list[dict[str, Any]]
     optimization_result: OptimizationResult
     discharge_candidates: list[dict[str, Any]]
@@ -36,11 +40,54 @@ class CommandCenterState(TypedDict, total=False):
     agent_outputs: list[dict[str, Any]]
     llm_mode: str
     llm_summary: str
+    failed_agent: str | None
+    failure_reason: str | None
+
+
+def _make_safe_node(agent_name: str, title: str, fn: Any) -> Any:
+    """Wrap an agent stage node so failures record the exact failing agent and skip downstream stages."""
+
+    def _wrapped(state: CommandCenterState) -> dict[str, Any]:
+        failed = state.get("failed_agent")
+        if failed:
+            output = {
+                "agent_name": agent_name,
+                "title": title,
+                "status": "skipped",
+                "error": None,
+                "summary": f"Skipped because required upstream agent '{failed}' failed.",
+                "highlights": [
+                    f"Blocked by upstream failure in {failed}: {state.get('failure_reason') or 'execution error'}"
+                ],
+            }
+            return {"agent_outputs": [*state.get("agent_outputs", []), output]}
+
+        try:
+            return fn(state)
+        except Exception as exc:
+            reason = str(exc) or exc.__class__.__name__
+            output = {
+                "agent_name": agent_name,
+                "title": title,
+                "status": "failed",
+                "error": reason,
+                "summary": f"Execution failed: {reason}",
+                "highlights": [f"Agent failure in {agent_name}: {reason}"],
+            }
+            return {
+                "failed_agent": agent_name,
+                "failure_reason": reason,
+                "agent_outputs": [*state.get("agent_outputs", []), output],
+            }
+
+    return _wrapped
 
 
 def _triage_support_node(state: CommandCenterState) -> dict[str, Any]:
     """Agent 1: Prioritize waiting patients strictly by synthetic acuity and wait time."""
-    waiting = [p for p in state["patients"] if p["status"] == "waiting"]
+    reserved_patients = set(state.get("reserved_patient_ids", []))
+    all_waiting = [p for p in state["patients"] if p["status"] == "waiting"]
+    waiting = [p for p in all_waiting if p["id"] not in reserved_patients]
     prioritized = sorted(
         waiting,
         key=lambda p: (-compute_priority_score(p["acuity_level"], p["wait_minutes"]), p["synthetic_code"]),
@@ -49,15 +96,19 @@ def _triage_support_node(state: CommandCenterState) -> dict[str, Any]:
         f"{p['synthetic_code']}: Tier {p['acuity_level']}, {p['wait_minutes']}m wait -> {p['target_unit']}"
         for p in prioritized[:4]
     ]
+    reserved_waiting = len(all_waiting) - len(waiting)
+    if reserved_waiting > 0:
+        top_items.append(f"{reserved_waiting} waiting entry(ies) already reserved in pending proposals.")
     output = {
         "agent_name": "triage_support",
         "title": "Triage Support Agent",
         "status": "completed",
+        "error": None,
         "summary": (
-            f"Ranked {len(prioritized)} waiting synthetic queue entries strictly by synthetic acuity tier "
+            f"Ranked {len(prioritized)} unreserved waiting queue entries strictly by synthetic acuity tier "
             f"and wait duration (operational coordination only; no diagnosis or care guidance)."
         ),
-        "highlights": top_items or ["No waiting entries in incoming queue."],
+        "highlights": top_items or ["No unreserved waiting entries in incoming queue."],
     }
     return {
         "prioritized_patients": prioritized,
@@ -67,10 +118,20 @@ def _triage_support_node(state: CommandCenterState) -> dict[str, Any]:
 
 def _bed_manager_node(state: CommandCenterState) -> dict[str, Any]:
     """Agent 2: Match prioritized patients with compatible available beds via OR-Tools or fallback."""
+    reserved_beds = set(state.get("reserved_bed_ids", []))
+    pending_staff_load = state.get("pending_staff_load", {})
+    unreserved_beds = [b for b in state["beds"] if b["id"] not in reserved_beds]
+    adjusted_staff = [
+        {
+            **s,
+            "current_load": int(s["current_load"]) + int(pending_staff_load.get(s["id"], 0)),
+        }
+        for s in state["staff"]
+    ]
     opt = solve_placements(
         patients=state["prioritized_patients"],
-        beds=state["beds"],
-        staff=state["staff"],
+        beds=unreserved_beds,
+        staff=adjusted_staff,
         units=state["units"],
     )
     highlights = [
@@ -83,11 +144,12 @@ def _bed_manager_node(state: CommandCenterState) -> dict[str, Any]:
         "agent_name": "bed_manager",
         "title": "Bed Manager Agent",
         "status": "completed",
+        "error": None,
         "summary": (
             f"Evaluated unit capacity using {opt.mode}; matched {len(opt.placements)} placement(s) "
             f"with {len(opt.unmet)} unmet demand item(s)."
         ),
-        "highlights": highlights or ["No compatible bed placements available."],
+        "highlights": highlights or ["No compatible unreserved bed placements available."],
     }
     return {
         "optimization_result": opt,
@@ -119,6 +181,7 @@ def _staff_allocation_node(state: CommandCenterState) -> dict[str, Any]:
         "agent_name": "staff_allocation",
         "title": "Staff Allocation Agent",
         "status": "completed",
+        "error": None,
         "summary": (
             f"Paired {len(opt.placements)} placement(s) with active same-unit clinicians "
             f"({len(active_docs)} active doctors, {len(active_nurses)} active nurses; "
@@ -134,14 +197,19 @@ def _staff_allocation_node(state: CommandCenterState) -> dict[str, Any]:
 
 def _discharge_coordinator_node(state: CommandCenterState) -> dict[str, Any]:
     """Agent 4: Identify synthetic discharge barriers ready for human clearance review."""
+    reserved_barriers = set(state.get("reserved_barrier_ids", []))
     barriers = state["barriers"]
-    ready = [b for b in barriers if b["status"] == "ready_for_review" and bool(b["ready_to_clear"])]
+    all_ready = [b for b in barriers if b["status"] == "ready_for_review" and bool(b["ready_to_clear"])]
+    ready = [b for b in all_ready if b["id"] not in reserved_barriers]
     active = [b for b in barriers if b["status"] == "active"]
 
     highlights = [
         f"{b['id']} ({b['bed_id']} / {b['unit_id']}): {b['barrier_type']} — ready for human review"
         for b in ready
     ]
+    already_queued_count = len(all_ready) - len(ready)
+    if already_queued_count > 0:
+        highlights.append(f"{already_queued_count} ready barrier(s) already have pending clearance proposals.")
     for b in active[:2]:
         highlights.append(f"{b['id']} ({b['bed_id']}): {b['barrier_type']} — in progress")
 
@@ -149,9 +217,10 @@ def _discharge_coordinator_node(state: CommandCenterState) -> dict[str, Any]:
         "agent_name": "discharge_coordinator",
         "title": "Discharge Coordination Agent",
         "status": "completed",
+        "error": None,
         "summary": (
-            f"Tracked {len(ready)} discharge barrier(s) ready for operator clearance review and "
-            f"{len(active)} barrier(s) still in progress."
+            f"Tracked {len(ready)} eligible discharge barrier(s) for clearance queueing "
+            f"({already_queued_count} already queued, {len(active)} active)."
         ),
         "highlights": highlights or ["No pending discharge barriers."],
     }
@@ -306,6 +375,7 @@ def _surge_monitor_node(state: CommandCenterState) -> dict[str, Any]:
         "agent_name": "surge_monitor",
         "title": "Surge Monitor Agent",
         "status": "completed",
+        "error": None,
         "summary": (
             f"Detected {len(alerts)} operational alert(s). "
             f"Summary mode: {llm_mode}. Ready for dry-run surge stress testing."
@@ -328,6 +398,10 @@ def run_multi_agent_workflow(
     patients: list[dict[str, Any]],
     staff: list[dict[str, Any]],
     barriers: list[dict[str, Any]],
+    reserved_patient_ids: set[str] | None = None,
+    reserved_bed_ids: set[str] | None = None,
+    reserved_barrier_ids: set[str] | None = None,
+    pending_staff_load: dict[str, int] | None = None,
     force_fallback: bool | None = None,
 ) -> dict[str, Any]:
     """Execute the 5-agent workflow via LangGraph StateGraph or deterministic sequential fallback."""
@@ -339,16 +413,30 @@ def run_multi_agent_workflow(
         "patients": patients,
         "staff": staff,
         "barriers": barriers,
+        "reserved_patient_ids": sorted(reserved_patient_ids or set()),
+        "reserved_bed_ids": sorted(reserved_bed_ids or set()),
+        "reserved_barrier_ids": sorted(reserved_barrier_ids or set()),
+        "pending_staff_load": dict(pending_staff_load or {}),
         "agent_outputs": [],
+        "failed_agent": None,
+        "failure_reason": None,
     }
+
+    safe_nodes = (
+        ("triage_support", _make_safe_node("triage_support", "Triage Support Agent", _triage_support_node)),
+        ("bed_manager", _make_safe_node("bed_manager", "Bed Manager Agent", _bed_manager_node)),
+        ("staff_allocation", _make_safe_node("staff_allocation", "Staff Allocation Agent", _staff_allocation_node)),
+        (
+            "discharge_coordinator",
+            _make_safe_node("discharge_coordinator", "Discharge Coordination Agent", _discharge_coordinator_node),
+        ),
+        ("surge_monitor", _make_safe_node("surge_monitor", "Surge Monitor Agent", _surge_monitor_node)),
+    )
 
     if not use_fallback and HAS_LANGGRAPH and StateGraph is not None:
         graph = StateGraph(CommandCenterState)
-        graph.add_node("triage_support", _triage_support_node)
-        graph.add_node("bed_manager", _bed_manager_node)
-        graph.add_node("staff_allocation", _staff_allocation_node)
-        graph.add_node("discharge_coordinator", _discharge_coordinator_node)
-        graph.add_node("surge_monitor", _surge_monitor_node)
+        for name, node_fn in safe_nodes:
+            graph.add_node(name, node_fn)
 
         graph.add_edge(START, "triage_support")
         graph.add_edge("triage_support", "bed_manager")
@@ -362,26 +450,36 @@ def run_multi_agent_workflow(
         orchestration_mode = "langgraph"
     else:
         state = dict(initial_state)
-        for node_fn in (
-            _triage_support_node,
-            _bed_manager_node,
-            _staff_allocation_node,
-            _discharge_coordinator_node,
-            _surge_monitor_node,
-        ):
+        for _name, node_fn in safe_nodes:
             updates = node_fn(state)  # type: ignore[arg-type]
             state.update(updates)
         final_state = state
         orchestration_mode = "deterministic_fallback"
 
-    opt: OptimizationResult = final_state["optimization_result"]
+    opt: OptimizationResult | None = final_state.get("optimization_result")
+    failed_agent: str | None = final_state.get("failed_agent")
+    failure_reason: str | None = final_state.get("failure_reason")
+    workflow_status = "failed" if failed_agent else "completed"
+    optimizer_mode = (
+        opt.mode
+        if opt is not None
+        else ("deterministic_fallback" if (use_fallback or not HAS_LANGGRAPH) else "ortools")
+    )
+    fallback_summary = (
+        f"Workflow stopped in '{failed_agent}': {failure_reason}"
+        if failed_agent
+        else final_state.get("llm_summary", "")
+    )
     return {
         "run_id": f"RUN-{uuid.uuid4().hex[:8].upper()}",
         "timestamp": utc_now_iso(),
+        "workflow_status": workflow_status,
+        "failed_agent": failed_agent,
+        "failure_reason": failure_reason,
         "orchestration_mode": orchestration_mode,
-        "optimizer_mode": opt.mode,
+        "optimizer_mode": optimizer_mode,
         "llm_mode": final_state.get("llm_mode", "deterministic_local"),
-        "llm_summary": final_state.get("llm_summary", ""),
+        "llm_summary": final_state.get("llm_summary") or fallback_summary,
         "agents": final_state.get("agent_outputs", []),
         "alerts": final_state.get("alerts", []),
         "optimization_result": opt,
