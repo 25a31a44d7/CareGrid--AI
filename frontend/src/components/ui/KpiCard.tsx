@@ -21,7 +21,6 @@ export function KpiCard({
   description,
   icon,
   accent = "navy",
-  valueColor,
   valueStyle,
   onClick,
   actionHint,
@@ -32,16 +31,13 @@ export function KpiCard({
         <div className="kpi-label">
           <span className="kpi-label-text">{label}</span>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-            {icon}
+            {icon && <span className="kpi-icon-pill">{icon}</span>}
             {onClick && <ArrowUpRight size={12} color="var(--teal)" aria-hidden="true" />}
           </span>
         </div>
         <div
           className="kpi-value num"
-          style={{
-            ...(valueColor ? { color: valueColor } : {}),
-            ...valueStyle,
-          }}
+          style={valueStyle}
         >
           {value}
         </div>

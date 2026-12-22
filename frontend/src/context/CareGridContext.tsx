@@ -33,6 +33,8 @@ interface CareGridContextValue {
   canSimulate: boolean;
   loading: boolean;
   refreshing: boolean;
+  lastSyncedAt: string | null;
+  isStale: boolean;
   simResult: SurgeSimulationResult | null;
   busy: string | null;
   lastAgentDurationMs: number | null;
@@ -85,6 +87,8 @@ export function CareGridProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<UserInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [isStale, setIsStale] = useState<boolean>(false);
   const [simResult, setSimResult] = useState<SurgeSimulationResult | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -144,6 +148,8 @@ export function CareGridProvider({ children }: { children: ReactNode }) {
       );
       setData(res);
       dataRef.current = res;
+      setLastSyncedAt(new Date().toISOString());
+      setIsStale(false);
       if (res.access_mode === "authenticated" && currentUserRef.current === null) {
         try {
           const me = await api.me();
@@ -165,6 +171,9 @@ export function CareGridProvider({ children }: { children: ReactNode }) {
       }
     } catch (err) {
       errorSourceRef.current = "load";
+      if (dataRef.current !== null) {
+        setIsStale(true);
+      }
       setErrorMsg(err instanceof Error ? err.message : "Failed to load CareGrid operational data.");
     } finally {
       setLoading(false);
@@ -268,6 +277,8 @@ export function CareGridProvider({ children }: { children: ReactNode }) {
         const updated = await fn();
         setData(updated);
         dataRef.current = updated;
+        setLastSyncedAt(new Date().toISOString());
+        setIsStale(false);
         setInfoMsg(typeof successText === "function" ? successText(updated) : successText);
         return true;
       } catch (err) {
@@ -306,6 +317,8 @@ export function CareGridProvider({ children }: { children: ReactNode }) {
       const updated = await api.generateProposals(operatorName);
       setData(updated);
       dataRef.current = updated;
+      setLastSyncedAt(new Date().toISOString());
+      setIsStale(false);
       setLastAgentDurationMs(Math.round(performance.now() - started));
       setInfoMsg(formatProposalGenerationFeedback(beforeSnapshot, updated));
       return updated;
@@ -328,6 +341,8 @@ export function CareGridProvider({ children }: { children: ReactNode }) {
       const res = await api.queueReadyDischarges();
       setData(res.dashboard);
       dataRef.current = res.dashboard;
+      setLastSyncedAt(new Date().toISOString());
+      setIsStale(false);
       setInfoMsg(formatQueueDischargesFeedback(res));
       return res;
     } catch (err) {
@@ -431,6 +446,8 @@ export function CareGridProvider({ children }: { children: ReactNode }) {
         canSimulate,
         loading,
         refreshing,
+        lastSyncedAt,
+        isStale,
         simResult,
         busy,
         lastAgentDurationMs,

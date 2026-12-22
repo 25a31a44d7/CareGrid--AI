@@ -46,37 +46,27 @@ import { buildShiftHandoverBriefing } from "../utils/shiftHandover";
 
 const AGENT_ADMIN_DESCRIPTIONS: Record<
   string,
-  { label: string; purpose: string; explanation: string }
+  { label: string; purpose: string }
 > = {
   triage_support: {
     label: "Triage Support",
-    purpose: "Prioritizes waiting patients by synthetic acuity tier and elapsed wait time.",
-    explanation:
-      "Helps coordinators see who needs a bed first based on synthetic queue priority—never diagnoses conditions.",
+    purpose: "Ranks waiting arrivals strictly by synthetic acuity tier and elapsed wait time (no clinical diagnosis).",
   },
   bed_manager: {
     label: "Bed Manager",
-    purpose: "Matches prioritized arrivals with compatible available beds and unit capacities.",
-    explanation:
-      "Applies OR-Tools optimization rules so critical arrivals are never routed to full or incompatible units.",
+    purpose: "Matches prioritized arrivals to compatible available beds using constraint rules.",
   },
   staff_allocation: {
     label: "Staff Allocation",
-    purpose: "Pairs eligible same-unit physicians and nurses while balancing active shift workload.",
-    explanation:
-      "Ensures suggested placements only use on-duty staff in the destination unit within maximum caseload limits.",
+    purpose: "Pairs active same-unit physicians and nurses within configured caseload limits.",
   },
   discharge_coordinator: {
     label: "Discharge Coordination",
     purpose: "Tracks occupied-bed discharge barriers and surfaces ready clearance candidates.",
-    explanation:
-      "Highlights beds ready for administrative release review so human operators can unlock capacity safely.",
   },
   surge_monitor: {
     label: "Surge Monitor",
-    purpose: "Monitors unit saturation, staffing strain, and what-if surge capacity bottlenecks.",
-    explanation:
-      "Gives hospital leadership early warning when emergency or ICU capacity tightens.",
+    purpose: "Detects unit saturation, staffing strain, and what-if surge capacity bottlenecks.",
   },
 };
 
@@ -155,42 +145,36 @@ export function CommandCenterPage() {
       title: "Incoming Queue",
       count: summary.total_incoming_patients,
       desc: "Total synthetic arrivals registered in intake flow.",
-      tone: "badge-navy",
     },
     {
       step: "Stage 2",
       title: "Waiting for Bed",
       count: waitingCount,
       desc: "Arrivals awaiting compatible bed & care team match.",
-      tone: waitingCount > 0 ? "badge-warning" : "badge-success",
     },
     {
       step: "Stage 3",
       title: "Placement Review",
       count: pendingPlacementCount,
       desc: "AI-suggested assignments awaiting human approval.",
-      tone: pendingPlacementCount > 0 ? "badge-teal" : "badge-navy",
     },
     {
       step: "Stage 4",
       title: "Admitted to Unit",
       count: admittedCount,
       desc: "Incoming arrivals placed in assigned beds & staff.",
-      tone: "badge-occupied",
     },
     {
       step: "Stage 5",
       title: "Discharge Pending",
       count: openBarriersCount,
       desc: `${summary.ready_discharge_barriers} barrier(s) ready for clearance review.`,
-      tone: summary.ready_discharge_barriers > 0 ? "badge-warning" : "badge-navy",
     },
     {
       step: "Stage 6",
       title: "Cleared / Released",
       count: resolvedBarriersCount,
       desc: "Discharge barriers resolved and returned to bed pool.",
-      tone: "badge-success",
     },
   ];
 
@@ -430,9 +414,8 @@ export function CommandCenterPage() {
             <div key={stage.title} className="flow-stage-card">
               <div className="flow-stage-top">
                 <span className="flow-stage-step">{stage.step}</span>
-                <span className={`badge ${stage.tone}`}>{stage.count}</span>
               </div>
-              <div className="flow-stage-count">{stage.count}</div>
+              <div className="flow-stage-count num">{stage.count}</div>
               <div className="flow-stage-title">{stage.title}</div>
               <div className="flow-stage-desc">{stage.desc}</div>
             </div>
@@ -795,8 +778,7 @@ export function CommandCenterPage() {
                   </span>
                 </div>
                 <strong style={{ fontSize: "0.88rem", color: "var(--text-main)" }}>{meta.label}</strong>
-                <div style={{ fontSize: "0.77rem", color: "var(--text-main)", fontWeight: 500 }}>{meta.purpose}</div>
-                <div style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>{meta.explanation}</div>
+                <div style={{ fontSize: "0.76rem", color: "var(--text-muted)", lineHeight: 1.4 }}>{meta.purpose}</div>
                 {output && (
                   <div
                     style={{

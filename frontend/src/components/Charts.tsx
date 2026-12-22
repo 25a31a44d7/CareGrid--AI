@@ -88,10 +88,9 @@ export function HospitalOccupancyOverview({ summary }: { summary: SummaryStats }
         </div>
       </div>
 
-      <p style={{ margin: "0 0 12px", fontSize: "0.79rem", color: "var(--text-muted)" }}>
-        Hospital-wide capacity across {summary.total_beds} synthetic beds ({summary.emergency_beds} Emergency Department).{" "}
-        {summary.available_beds} bed{summary.available_beds === 1 ? " is" : "s are"} currently ready for placement;{" "}
-        {summary.cleaning_beds + summary.blocked_beds} bed{summary.cleaning_beds + summary.blocked_beds === 1 ? " is" : "s are"} offline in cleaning or blocked status.
+      <p style={{ margin: "0 0 12px", fontSize: "0.78rem", color: "var(--text-muted)" }}>
+        {summary.occupied_beds} occupied &middot; {summary.available_beds} ready &middot;{" "}
+        {summary.cleaning_beds + summary.blocked_beds} offline across {summary.total_beds} synthetic beds ({summary.emergency_beds} ED).
       </p>
     </div>
   );
@@ -717,7 +716,7 @@ function StaffWorkloadTooltip({
     <div className="chart-tooltip">
       <div className="chart-tooltip-title">{row.name} (Active Only)</div>
       <div className="chart-tooltip-row">
-        <span style={{ color: "var(--primary)", fontWeight: 600 }}>Doctors</span>
+        <span style={{ color: "var(--occupied)", fontWeight: 600 }}>Doctors</span>
         <strong className="num">
           {row.docCurrent}/{row.docMax} ({row.docPct}%)
         </strong>
@@ -886,7 +885,7 @@ export function StaffWorkloadChart({
               <Bar
                 dataKey="docPct"
                 name="Doctors (%)"
-                fill="var(--primary)"
+                fill="var(--occupied)"
                 radius={[4, 4, 0, 0]}
                 cursor="pointer"
                 isAnimationActive={false}

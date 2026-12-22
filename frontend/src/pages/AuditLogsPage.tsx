@@ -231,7 +231,7 @@ export function AuditLogsPage() {
                                 padding: 10,
                                 borderRadius: 6,
                                 background: "var(--primary-dark)",
-                                color: "#e2e8f0",
+                                color: "var(--bg-subtle)",
                                 fontSize: "0.76rem",
                                 overflowX: "auto",
                               }}

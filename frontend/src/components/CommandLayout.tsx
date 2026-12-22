@@ -48,6 +48,8 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
     isPublicDemo,
     loading,
     refreshing,
+    lastSyncedAt,
+    isStale,
     busy,
     errorMsg,
     infoMsg,
@@ -100,6 +102,9 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
   const hospitalLabel = data?.hospital_id || currentUser?.hospital_id || "HOSP-DEMO-01";
   const isAdmin = currentUser?.role === "ADMIN";
   const derivedAlertCount = data ? deriveOperationalAlerts(data).length : undefined;
+  const syncedText = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+    : null;
 
   const navGroups: { heading: string; items: NavItem[] }[] = [
     {
@@ -178,7 +183,7 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
           <button
             type="button"
             className="btn btn-sm mobile-only"
-            style={{ background: "transparent", color: "#fff", borderColor: "rgba(255,255,255,0.22)" }}
+            style={{ background: "transparent", color: "var(--bg-card)", borderColor: "rgba(255,255,255,0.22)" }}
             onClick={() => setSidebarOpen(false)}
             aria-label="Close navigation menu"
           >
@@ -259,9 +264,24 @@ export function CommandLayout({ title, children }: CommandLayoutProps) {
               <span className="badge badge-navy" title="Active demonstration hospital environment">
                 <Building2 size={12} /> {hospitalLabel}
               </span>
-              <span className="status-indicator" title="Backend & solver status">
-                <span className="status-dot" style={{ background: data ? "var(--success)" : "var(--warning)" }} />
-                <span>{data ? "System Online" : "Connecting"}</span>
+              <span
+                className="status-indicator"
+                title={
+                  lastSyncedAt
+                    ? `Backend snapshot updated at ${new Date(lastSyncedAt).toLocaleString()}`
+                    : "Backend & solver status"
+                }
+              >
+                <span
+                  className="status-dot"
+                  style={{
+                    background: !data || isStale ? "var(--warning)" : "var(--success)",
+                  }}
+                />
+                <span>
+                  {!data ? "Connecting" : isStale ? "Snapshot Stale" : "System Online"}
+                  {syncedText ? ` · ${syncedText}` : ""}
+                </span>
               </span>
               <span className="topbar-clock" title="Local date and time">
                 <Clock size={14} /> {nowText}
